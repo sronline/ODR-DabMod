@@ -32,6 +32,7 @@
 
 /* MinGW provides gmtime_r/localtime_r only with this macro (MSVC: see below) */
 #if defined(__MINGW32__) && !defined(_POSIX_THREAD_SAFE_FUNCTIONS)
+#define _POSIX_THREAD_SAFE_FUNCTIONS 1
 #endif
 
 #include <stddef.h>
