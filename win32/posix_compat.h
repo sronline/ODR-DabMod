@@ -30,6 +30,10 @@
 
 #ifdef _WIN32
 
+/* MinGW provides gmtime_r/localtime_r only with this macro (MSVC: see below) */
+#if defined(__MINGW32__) && !defined(_POSIX_THREAD_SAFE_FUNCTIONS)
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -98,6 +102,13 @@ int unsetenv(const char *name);
 /* The MSVC CRT strerror() only knows codes 0..43.                      */
 /* ------------------------------------------------------------------ */
 const char *odr_strerror(int errnum);
+
+/* ------------------------------------------------------------------ */
+/* Sets environment variable `name` to "<directory of the .exe>\<relative_path>"*/
+/* unless it is already set. Returns 1 if it was set, 0 otherwise.      */
+/* Used to point SoapySDR to modules deployed next to odr-dabmod.exe.   */
+/* ------------------------------------------------------------------ */
+int odr_set_env_default_to_exe_relative(const char *name, const char *relative_path);
 
 #ifdef __cplusplus
 }

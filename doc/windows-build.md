@@ -55,11 +55,56 @@ $env:VCPKG_ROOT = "C:\path\to\vcpkg"
 |---------------------|---------|-------------------------------------------------|
 | `ODR_WITH_ZEROMQ`   | ON      | ZeroMQ output, ZeroMQ remote control and events |
 | `ODR_WITH_SOAPYSDR` | OFF     | SoapySDR output (experimental, untested)        |
+| `ODR_WITH_HACKRF`   | OFF     | HackRF via SoapySDR (implies `ODR_WITH_SOAPYSDR`) |
 | `ODR_TRACE`         | OFF     | very verbose trace output of all blocks         |
 
 The preset **x64 Release + SoapySDR** enables SoapySDR; vcpkg then installs
 it as well. The device-specific SoapySDR modules (driver plugins) must be
-installed separately.
+installed separately, except for the HackRF (see below).
+
+## HackRF
+
+The preset **x64 Release + SoapySDR + HackRF** builds everything needed for a
+HackRF One in one go:
+
+- vcpkg builds SoapySDR, libhackrf and the SoapyHackRF module. libhackrf and
+  SoapyHackRF are not in the vcpkg registry; their port files are in
+  `vcpkg-ports/` and are registered in `vcpkg-configuration.json`.
+- After building, `cmake/DeploySoapyModules.cmake` copies the module to
+  `SoapySDR\modules0.8\` next to `odr-dabmod.exe`, together with
+  `hackrf.dll`, `libusb-1.0.dll` and `pthreadVC3.dll`.
+- At startup, ODR-DabMod points SoapySDR to that folder, unless the
+  environment variable `SOAPY_SDR_PLUGIN_PATH` is already set.
+
+The first build takes longer, because vcpkg also downloads and compiles
+libusb, pthreads, libhackrf and SoapyHackRF (sources from GitHub).
+
+Before the first use:
+
+1. Connect the HackRF. With current firmware Windows installs the WinUSB driver
+   automatically. If the device shows up without a driver in Device Manager,
+   install WinUSB with [Zadig](https://zadig.akeo.ie/)
+   (Options → List All Devices → HackRF One → WinUSB).
+2. Configure the output:
+
+   ```ini
+   [modulator]
+   rate=2048000
+
+   [output]
+   output=soapysdr
+
+   [soapyoutput]
+   device=driver=hackrf
+   ; the HackRF has no settable master clock
+   master_clock_rate=0
+   ; TX gain range 0..61 dB (VGA 0..47 + AMP 14), start low
+   txgain=20
+   channel=5C
+   ```
+
+Transmitting on DAB frequencies requires a licence. For tests, connect the
+HackRF to a receiver by cable through an attenuator instead of an antenna.
 
 The UHD (Ettus USRP), LimeSDR, BladeRF and Dexter outputs are not part of the
 Windows build.
@@ -99,6 +144,9 @@ New files:
 | `win32/posix_compat.h/.cpp` | POSIX functions missing on Windows (force-included)           |
 | `win32/include/…`           | replacements for `unistd.h`, `sys/socket.h`, `netinet/in.h`, `netinet/tcp.h`, `arpa/inet.h`, `netdb.h`, `poll.h`, `sys/time.h`, `syslog.h` |
 | `src/AlignedAlloc.h`        | portable aligned allocation (`posix_memalign` replacement)    |
+| `vcpkg-configuration.json`  | registers the overlay ports in `vcpkg-ports/`                 |
+| `vcpkg-ports/hackrf`, `vcpkg-ports/soapyhackrf` | vcpkg ports for libhackrf and SoapyHackRF |
+| `cmake/DeploySoapyModules.cmake` | copies SoapySDR modules and their DLLs next to the exe   |
 
 Changes to existing files (all marked with "Windows port" comments; the
 behaviour on Linux stays the same, apart from `src/Resampler.cpp`, which now
@@ -121,6 +169,7 @@ allocates the window with `fftwf_malloc` to match the existing `fftwf_free`):
   `src/output/USRPTime.cpp`: ISO C variadic macros.
 - `src/output/SDRDevice.h`, `src/ConfigParser.cpp`: `IGNORE` macro clash with
   `winbase.h`.
+- `src/output/Soapy.cpp`: default SoapySDR module path next to the executable.
 - `src/InputReader.h`, `src/output/SDR.cpp`, `lib/crc.h`: include fixes.
 - `src/GainControl.cpp`: standard `FLT_MAX`/`FLT_MIN` instead of the GCC-only
   `__FLT_MAX__`/`__FLT_MIN__`.
@@ -139,4 +188,7 @@ is unaffected.
 - The Linux autotools build still compiles with these changes.
 - All sources were checked for missing standard library includes with
   libc++ in strict mode.
+- The HackRF ports (`vcpkg-ports/`) were built with vcpkg for the MinGW
+  triplet, and the CMake build with `ODR_WITH_HACKRF` deploys the module and
+  its DLLs as described. The MSVC triplet (x64-windows) was not tested.
 - **Not yet done:** a build with MSVC itself and a run on Windows.

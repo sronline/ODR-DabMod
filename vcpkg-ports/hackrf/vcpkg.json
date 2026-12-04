@@ -1,0 +1,19 @@
+{
+  "name": "hackrf",
+  "version-string": "2026.01.3",
+  "description": "libhackrf - host library for the HackRF software defined radio (overlay port for ODR-DabMod)",
+  "homepage": "https://github.com/greatscottgadgets/hackrf",
+  "license": "BSD-3-Clause",
+  "supports": "!uwp & !static",
+  "dependencies": [
+    "libusb",
+    {
+      "name": "pthreads",
+      "platform": "windows & !mingw"
+    },
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    }
+  ]
+}

@@ -15,10 +15,20 @@ cmake_minimum_required(VERSION 3.25)
 # ----------------------------------------------------------------------------
 option(ODR_WITH_ZEROMQ   "ZeroMQ output, ZeroMQ remote control and events" ON)
 option(ODR_WITH_SOAPYSDR "SoapySDR output (experimental on Windows)"       OFF)
+option(ODR_WITH_HACKRF   "HackRF via SoapySDR: builds libhackrf and the SoapyHackRF module (implies ODR_WITH_SOAPYSDR)" OFF)
 option(ODR_TRACE         "Very verbose per-block trace output"              OFF)
+
+if(ODR_WITH_HACKRF AND NOT ODR_WITH_SOAPYSDR)
+    set(ODR_WITH_SOAPYSDR ON CACHE BOOL "SoapySDR output (experimental on Windows)" FORCE)
+endif()
 
 if(ODR_WITH_SOAPYSDR)
     list(APPEND VCPKG_MANIFEST_FEATURES "soapysdr")
+endif()
+if(ODR_WITH_HACKRF)
+    # libhackrf and SoapyHackRF come from the overlay ports in vcpkg-ports/
+    # (registered in vcpkg-configuration.json)
+    list(APPEND VCPKG_MANIFEST_FEATURES "hackrf")
 endif()
 
 project(odr-dabmod VERSION 3.2.1 LANGUAGES C CXX)
@@ -207,10 +217,28 @@ endif()
 target_link_libraries(odr-dabmod PRIVATE FFTW3::fftw3f ws2_32 advapi32)
 
 if(ODR_WITH_ZEROMQ)
-    target_link_libraries(odr-dabmod PRIVATE libzmq)
+    if(TARGET libzmq)
+        target_link_libraries(odr-dabmod PRIVATE libzmq)
+    else()
+        target_link_libraries(odr-dabmod PRIVATE libzmq-static)
+    endif()
 endif()
 if(ODR_WITH_SOAPYSDR)
     target_link_libraries(odr-dabmod PRIVATE SoapySDR)
+endif()
+
+# SoapySDR modules (e.g. SoapyHackRF) are plugins loaded at runtime. Copy them
+# and the DLLs they depend on next to the executable; ODR-DabMod points
+# SoapySDR to <exe dir>\SoapySDR\modules<ABI> (see src/output/Soapy.cpp).
+if(ODR_WITH_SOAPYSDR AND DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+    set(_odr_vcpkg_dir "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
+    add_custom_command(TARGET odr-dabmod POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+            "-DINSTALLED_DIR=$<IF:$<CONFIG:Debug>,${_odr_vcpkg_dir}/debug,${_odr_vcpkg_dir}>"
+            "-DDEST_DIR=$<TARGET_FILE_DIR:odr-dabmod>"
+            -P "${CMAKE_SOURCE_DIR}/cmake/DeploySoapyModules.cmake"
+        COMMENT "Deploying SoapySDR modules"
+        VERBATIM)
 endif()
 
 if(MSVC)

@@ -10,6 +10,10 @@
 DESCRIPTION:
    It is an output driver using the SoapySDR library that can output to
    many devices.
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
 */
 
 /*
@@ -34,6 +38,9 @@ DESCRIPTION:
 #ifdef HAVE_SOAPYSDR
 
 #include <SoapySDR/Errors.hpp>
+#if defined(_WIN32)
+#  include <SoapySDR/Version.hpp>  // Windows port: getABIVersion()
+#endif
 #include <chrono>
 #include <limits>
 #include <cstdio>
@@ -52,6 +59,19 @@ Soapy::Soapy(SDRDeviceConfig& config) :
     SDRDevice(),
     m_conf(config)
 {
+#if defined(_WIN32)
+    // Windows port: unless SOAPY_SDR_PLUGIN_PATH is set, look for SoapySDR
+    // modules in SoapySDR\modules<ABI>\ next to odr-dabmod.exe, where the
+    // CMake build deploys them (see cmake/DeploySoapyModules.cmake).
+    {
+        const std::string module_dir = "SoapySDR\\modules" + SoapySDR::getABIVersion();
+        if (odr_set_env_default_to_exe_relative("SOAPY_SDR_PLUGIN_PATH", module_dir.c_str())) {
+            etiLog.level(info) << "Soapy: looking for SoapySDR modules in " <<
+                module_dir << " next to the executable";
+        }
+    }
+#endif
+
     etiLog.level(info) <<
         "Soapy:Creating the device with: " <<
         m_conf.device;

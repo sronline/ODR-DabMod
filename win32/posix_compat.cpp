@@ -33,6 +33,7 @@
 #include <cerrno>
 #include <ctime>
 #include <mutex>
+#include <string>
 
 #include <unistd.h>
 #include <syslog.h>
@@ -227,6 +228,52 @@ int setenv(const char *name, const char *value, int overwrite)
 int unsetenv(const char *name)
 {
     return setenv(name, "", 1);
+}
+
+static std::wstring utf8_to_wide(const char *s)
+{
+    const int len = MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0);
+    if (len <= 0) {
+        return std::wstring();
+    }
+    std::wstring result(len, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, result.data(), len);
+    result.resize(len - 1);  /* drop terminating NUL */
+    return result;
+}
+
+int odr_set_env_default_to_exe_relative(const char *name, const char *relative_path)
+{
+    if (name == nullptr || relative_path == nullptr) {
+        return 0;
+    }
+
+    const std::wstring wname = utf8_to_wide(name);
+    if (wname.empty() || GetEnvironmentVariableW(wname.c_str(), nullptr, 0) != 0) {
+        return 0;   /* already set by the user */
+    }
+
+    std::wstring exe_path(MAX_PATH, L'\0');
+    DWORD len = 0;
+    for (;;) {
+        len = GetModuleFileNameW(nullptr, exe_path.data(), (DWORD)exe_path.size());
+        if (len == 0) {
+            return 0;
+        }
+        if (len < exe_path.size()) {
+            break;
+        }
+        exe_path.resize(exe_path.size() * 2);   /* path was truncated */
+    }
+    exe_path.resize(len);
+
+    const size_t slash = exe_path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) {
+        return 0;
+    }
+
+    const std::wstring value = exe_path.substr(0, slash + 1) + utf8_to_wide(relative_path);
+    return SetEnvironmentVariableW(wname.c_str(), value.c_str()) ? 1 : 0;
 }
 
 /* ------------------------------------------------------------------ */
