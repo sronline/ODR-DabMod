@@ -7,6 +7,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://www.opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -40,7 +44,9 @@
 #include <unistd.h>
 #include "Log.h"
 #include "Socket.h"
-#define INVALID_SOCKET   -1
+#ifndef INVALID_SOCKET  // Windows port: winsock2.h defines INVALID_SOCKET
+#  define INVALID_SOCKET   -1
+#endif
 
 class InputReader
 {

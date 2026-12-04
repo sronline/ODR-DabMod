@@ -9,6 +9,10 @@
 
 DESCRIPTION:
    The part of the UHD output that takes care of the GPSDO.
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
 */
 
 /*
@@ -33,7 +37,7 @@ DESCRIPTION:
 #ifdef HAVE_OUTPUT_UHD
 
 //#define MDEBUG(fmt, args...) fprintf(LOG, fmt , ## args)
-#define MDEBUG(fmt, args...)
+#define MDEBUG(...)  // Windows port: ISO C variadic macro
 
 namespace Output {
 

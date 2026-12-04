@@ -6,6 +6,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://www.opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
    */
 /*
    This program is free software: you can redistribute it and/or modify
@@ -33,9 +37,63 @@
 #include <poll.h>
 #include <netinet/tcp.h>
 
+#if defined(_WIN32)
+// Windows port: the MSVC CRT strerror() does not know the socket error codes
+#  define strerror odr_strerror
+#endif
+
 namespace Socket {
 
 using namespace std;
+
+// Windows port: platform helpers for socket handling.
+// Note: Created with AI assistance (Claude) - review before production use.
+namespace {
+
+// Sockets are not file descriptors on Windows: close() does not work on them.
+int close_socket(SOCKET s)
+{
+#if defined(_WIN32)
+    return ::closesocket(s);
+#else
+    return ::close(s);
+#endif
+}
+
+// Call after a failed socket function. Windows reports socket errors through
+// WSAGetLastError() instead of errno; this copies the error into errno so
+// that the existing POSIX error handling keeps working.
+inline void update_errno()
+{
+#if defined(_WIN32)
+    odr_update_errno_from_wsa();
+#endif
+}
+
+// errno value after a non-blocking connect() that has not completed yet
+inline bool connect_in_progress()
+{
+#if defined(_WIN32)
+    return errno == EWOULDBLOCK or errno == EINPROGRESS;
+#else
+    return errno == EINPROGRESS;
+#endif
+}
+
+#if defined(_WIN32)
+// Equivalent of fcntl(F_SETFL, O_NONBLOCK) on/off. Returns -1 on error.
+int set_nonblocking(SOCKET s, bool nonblock)
+{
+    u_long mode = nonblock ? 1 : 0;
+    if (ioctlsocket(s, FIONBIO, &mode) == SOCKET_ERROR) {
+        update_errno();
+        return -1;
+    }
+    return 0;
+}
+#endif
+
+} // anonymous namespace
 
 void InetAddress::resolveUdpDestination(const std::string& destination, int port)
 {
@@ -148,7 +206,11 @@ const UDPSocket& UDPSocket::operator=(UDPSocket&& other)
 
 void UDPSocket::setBlocking(bool block)
 {
+#if defined(_WIN32)
+    int res = set_nonblocking(m_sock, not block);
+#else
     int res = fcntl(m_sock, F_SETFL, block ? 0 : O_NONBLOCK);
+#endif
     if (res == -1) {
         throw runtime_error(string("Can't change blocking state of socket: ") + strerror(errno));
     }
@@ -162,7 +224,7 @@ void UDPSocket::reinit(int port)
 void UDPSocket::reinit(int port, const std::string& name)
 {
     if (m_sock != INVALID_SOCKET) {
-        ::close(m_sock);
+        close_socket(m_sock);
     }
 
     m_port = port;
@@ -201,8 +263,8 @@ void UDPSocket::reinit(int port, const std::string& name)
        If socket(2) (or bind(2)) fails, we (close the socket
        and) try the next address. */
     for (rp = result; rp != nullptr; rp = rp->ai_next) {
-        int sfd = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (sfd == -1) {
+        SOCKET sfd = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sfd == INVALID_SOCKET) {
             continue;
         }
 
@@ -212,7 +274,7 @@ void UDPSocket::reinit(int port, const std::string& name)
             break;
         }
 
-        ::close(sfd);
+        close_socket(sfd);
     }
 
     freeaddrinfo(result);
@@ -223,17 +285,32 @@ void UDPSocket::reinit(int port, const std::string& name)
 }
 
 void UDPSocket::post_init() {
+#if defined(_WIN32)
+    // Windows port: IP_PKTINFO is only usable through WSARecvMsg();
+    // receive() uses recvfrom() on Windows and does not need it.
+
+    // Windows reports an ICMP "port unreachable" caused by an earlier
+    // sendto() as WSAECONNRESET on the next recvfrom(). Linux does not do
+    // this for unconnected UDP sockets, so switch it off.
+#ifndef SIO_UDP_CONNRESET
+#  define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
+    BOOL report_connreset = FALSE;
+    DWORD bytes_returned = 0;
+    WSAIoctl(m_sock, SIO_UDP_CONNRESET, &report_connreset, sizeof(report_connreset),
+            nullptr, 0, &bytes_returned, nullptr, nullptr);
+#else
     int pktinfo = 1;
-    if (setsockopt(m_sock, IPPROTO_IP, IP_PKTINFO, &pktinfo, sizeof(pktinfo)) == SOCKET_ERROR) {
+    if (setsockopt(m_sock, IPPROTO_IP, IP_PKTINFO, reinterpret_cast<const char*>(&pktinfo), sizeof(pktinfo)) == SOCKET_ERROR) {
         throw runtime_error(string("Can't request pktinfo: ") + strerror(errno));
     }
-
+#endif
 }
 
 void UDPSocket::init_receive_multicast(int port, const string& local_if_addr, const string& mcastaddr)
 {
     if (m_sock != INVALID_SOCKET) {
-        ::close(m_sock);
+        close_socket(m_sock);
     }
 
     m_port = port;
@@ -241,7 +318,7 @@ void UDPSocket::init_receive_multicast(int port, const string& local_if_addr, co
     post_init();
 
     int reuse_setting = 1;
-    if (setsockopt(m_sock, SOL_SOCKET, SO_REUSEADDR, &reuse_setting, sizeof(reuse_setting)) == SOCKET_ERROR) {
+    if (setsockopt(m_sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse_setting), sizeof(reuse_setting)) == SOCKET_ERROR) {
         throw runtime_error("Can't reuse address");
     }
 
@@ -251,6 +328,7 @@ void UDPSocket::init_receive_multicast(int port, const string& local_if_addr, co
     la.sin_port = htons(port);
     la.sin_addr.s_addr = INADDR_ANY;
     if (::bind(m_sock, (struct sockaddr*)&la, sizeof(la))) {
+        update_errno();
         throw runtime_error(string("Could not bind: ") + strerror(errno));
     }
 
@@ -264,7 +342,7 @@ void UDPSocket::init_receive_multicast(int port, const string& local_if_addr, co
 void UDPSocket::close()
 {
     if (m_sock != INVALID_SOCKET) {
-        ::close(m_sock);
+        close_socket(m_sock);
     }
 
     m_sock = INVALID_SOCKET;
@@ -273,13 +351,45 @@ void UDPSocket::close()
 UDPSocket::~UDPSocket()
 {
     if (m_sock != INVALID_SOCKET) {
-        ::close(m_sock);
+        close_socket(m_sock);
     }
 }
 
 
 UDPPacket UDPSocket::receive(size_t max_size)
 {
+#if defined(_WIN32)
+    // Windows port: recvmsg() and IP_PKTINFO are not available; use
+    // recvfrom(). On Windows a socket only receives the multicast groups it
+    // has joined itself, so no destination filtering is needed here.
+    UDPPacket packet(max_size);
+    struct sockaddr_in addr = {};
+    int addrlen = sizeof(addr);
+
+    const int ret = ::recvfrom(m_sock,
+            reinterpret_cast<char*>(packet.buffer.data()),
+            static_cast<int>(packet.buffer.size()), 0,
+            reinterpret_cast<struct sockaddr*>(&addr), &addrlen);
+    if (ret == SOCKET_ERROR) {
+        const int wsa_error = WSAGetLastError();
+        packet.buffer.resize(0);
+        if (wsa_error == WSAEWOULDBLOCK) {
+            return packet;
+        }
+        if (wsa_error == WSAEMSGSIZE) {
+            // Datagram larger than the buffer: truncated, like on Linux
+            packet.buffer.resize(max_size);
+            memcpy(&packet.address.addr, &addr, sizeof(addr));
+            return packet;
+        }
+        errno = odr_wsa_to_errno(wsa_error);
+        throw runtime_error(string("Can't receive data: ") + strerror(errno));
+    }
+
+    memcpy(&packet.address.addr, &addr, sizeof(addr));
+    packet.buffer.resize(ret);
+    return packet;
+#else
     struct sockaddr_in addr;
     struct msghdr msg;
     struct iovec iov;
@@ -347,6 +457,7 @@ UDPPacket UDPSocket::receive(size_t max_size)
     }
 
     return packet;
+#endif
 }
 
 UDPPacket UDPSocket::receive(size_t max_size, int timeout_ms)
@@ -376,8 +487,11 @@ UDPPacket UDPSocket::receive(size_t max_size, int timeout_ms)
 
 void UDPSocket::send(UDPPacket& packet)
 {
-    const int ret = sendto(m_sock, packet.buffer.data(), packet.buffer.size(), 0,
+    const int ret = sendto(m_sock, reinterpret_cast<const char*>(packet.buffer.data()), static_cast<int>(packet.buffer.size()), 0,
             packet.address.as_sockaddr(), sizeof(*packet.address.as_sockaddr()));
+    if (ret == SOCKET_ERROR) {
+        update_errno();
+    }
     if (ret == SOCKET_ERROR && errno != ECONNREFUSED) {
         throw runtime_error(string("Can't send UDP packet: ") + strerror(errno));
     }
@@ -386,8 +500,11 @@ void UDPSocket::send(UDPPacket& packet)
 
 void UDPSocket::send(const std::vector<uint8_t>& data, InetAddress destination)
 {
-    const int ret = sendto(m_sock, data.data(), data.size(), 0,
+    const int ret = sendto(m_sock, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), 0,
             destination.as_sockaddr(), sizeof(*destination.as_sockaddr()));
+    if (ret == SOCKET_ERROR) {
+        update_errno();
+    }
     if (ret == SOCKET_ERROR && errno != ECONNREFUSED) {
         throw runtime_error(string("Can't send UDP packet: ") + strerror(errno));
     }
@@ -395,8 +512,11 @@ void UDPSocket::send(const std::vector<uint8_t>& data, InetAddress destination)
 
 void UDPSocket::send(const std::string& data, InetAddress destination)
 {
-    const int ret = sendto(m_sock, data.data(), data.size(), 0,
+    const int ret = sendto(m_sock, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), 0,
             destination.as_sockaddr(), sizeof(*destination.as_sockaddr()));
+    if (ret == SOCKET_ERROR) {
+        update_errno();
+    }
     if (ret == SOCKET_ERROR && errno != ECONNREFUSED) {
         throw runtime_error(string("Can't send UDP packet: ") + strerror(errno));
     }
@@ -404,6 +524,28 @@ void UDPSocket::send(const std::string& data, InetAddress destination)
 
 void UDPSocket::join_group(const char* groupname, const char* if_addr)
 {
+#if defined(_WIN32)
+    // Windows port: Windows has ip_mreq (no ip_mreqn) and no IP_MULTICAST_ALL
+    ip_mreq group;
+    if ((group.imr_multiaddr.s_addr = inet_addr(groupname)) == INADDR_NONE) {
+        throw runtime_error("Cannot convert multicast group name");
+    }
+    if (!IN_MULTICAST(ntohl(group.imr_multiaddr.s_addr))) {
+        throw runtime_error(string("Group name '") + groupname + "' is not a multicast address");
+    }
+
+    if (if_addr) {
+        group.imr_interface.s_addr = inet_addr(if_addr);
+    }
+    else {
+        group.imr_interface.s_addr = htonl(INADDR_ANY);
+    }
+    if (setsockopt(m_sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&group), sizeof(group))
+            == SOCKET_ERROR) {
+        update_errno();
+        throw runtime_error(string("Can't join multicast group: ") + strerror(errno));
+    }
+#else
     ip_mreqn group;
     if ((group.imr_multiaddr.s_addr = inet_addr(groupname)) == INADDR_NONE) {
         throw runtime_error("Cannot convert multicast group name");
@@ -419,17 +561,18 @@ void UDPSocket::join_group(const char* groupname, const char* if_addr)
         group.imr_address.s_addr = htons(INADDR_ANY);
     }
     group.imr_ifindex = 0;
-    if (setsockopt(m_sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, &group, sizeof(group))
+    if (setsockopt(m_sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&group), sizeof(group))
             == SOCKET_ERROR) {
         throw runtime_error(string("Can't join multicast group: ") + strerror(errno));
     }
 
     // This tells the kernel to filter multicast packets for us
     int val = 0;
-    if (setsockopt(m_sock, IPPROTO_IP, IP_MULTICAST_ALL, &val, sizeof(val))
+    if (setsockopt(m_sock, IPPROTO_IP, IP_MULTICAST_ALL, reinterpret_cast<const char*>(&val), sizeof(val))
             == SOCKET_ERROR) {
         throw runtime_error(string("Can't join multicast group: ") + strerror(errno));
     }
+#endif
 }
 
 void UDPSocket::setMulticastSource(const char* source_addr)
@@ -439,16 +582,18 @@ void UDPSocket::setMulticastSource(const char* source_addr)
         throw runtime_error(string("Can't parse source address: ") + strerror(errno));
     }
 
-    if (setsockopt(m_sock, IPPROTO_IP, IP_MULTICAST_IF, &addr, sizeof(addr))
+    if (setsockopt(m_sock, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&addr), sizeof(addr))
             == SOCKET_ERROR) {
+        update_errno();
         throw runtime_error(string("Can't set source address: ") + strerror(errno));
     }
 }
 
 void UDPSocket::setMulticastTTL(int ttl)
 {
-    if (setsockopt(m_sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl))
+    if (setsockopt(m_sock, IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof(ttl))
             == SOCKET_ERROR) {
+        update_errno();
         throw runtime_error(string("Can't set multicast ttl: ") + strerror(errno));
     }
 }
@@ -528,8 +673,8 @@ TCPSocket::TCPSocket()
 
 TCPSocket::~TCPSocket()
 {
-    if (m_sock != -1) {
-        ::close(m_sock);
+    if (m_sock != INVALID_SOCKET) {
+        close_socket(m_sock);
     }
 }
 
@@ -537,8 +682,8 @@ TCPSocket::TCPSocket(TCPSocket&& other) :
     m_sock(other.m_sock),
     m_remote_address(std::move(other.m_remote_address))
 {
-    if (other.m_sock != -1) {
-        other.m_sock = -1;
+    if (other.m_sock != INVALID_SOCKET) {
+        other.m_sock = INVALID_SOCKET;
     }
 }
 
@@ -547,8 +692,8 @@ TCPSocket& TCPSocket::operator=(TCPSocket&& other)
     swap(m_remote_address, other.m_remote_address);
 
     m_sock = other.m_sock;
-    if (other.m_sock != -1) {
-        other.m_sock = -1;
+    if (other.m_sock != INVALID_SOCKET) {
+        other.m_sock = INVALID_SOCKET;
     }
 
     return *this;
@@ -556,7 +701,7 @@ TCPSocket& TCPSocket::operator=(TCPSocket&& other)
 
 bool TCPSocket::valid() const
 {
-    return m_sock != -1;
+    return m_sock != INVALID_SOCKET;
 }
 
 void TCPSocket::connect(const std::string& hostname, int port, int timeout_ms)
@@ -582,7 +727,9 @@ void TCPSocket::connect(const std::string& hostname, int port, int timeout_ms)
         throw runtime_error(string("getaddrinfo failed: ") + gai_strerror(s));
     }
 
+#if !defined(_WIN32)
     int flags = 0;
+#endif
 
     /* getaddrinfo() returns a list of address structures.
        Try each address until we successfully connect(2).
@@ -590,11 +737,17 @@ void TCPSocket::connect(const std::string& hostname, int port, int timeout_ms)
        and) try the next address. */
 
     for (rp = result; rp != nullptr; rp = rp->ai_next) {
-        int sfd = ::socket(rp->ai_family, rp->ai_socktype,
+        SOCKET sfd = ::socket(rp->ai_family, rp->ai_socktype,
                 rp->ai_protocol);
-        if (sfd == -1)
+        if (sfd == INVALID_SOCKET)
             continue;
 
+#if defined(_WIN32)
+        if (set_nonblocking(sfd, true) == -1) {
+            std::string errstr(strerror(errno));
+            throw std::runtime_error("TCP: Could not set non-blocking mode: " + errstr);
+        }
+#else
         flags = fcntl(sfd, F_GETFL);
         if (flags == -1) {
             std::string errstr(strerror(errno));
@@ -605,13 +758,17 @@ void TCPSocket::connect(const std::string& hostname, int port, int timeout_ms)
             std::string errstr(strerror(errno));
             throw std::runtime_error("TCP: Could not set O_NONBLOCK: " + errstr);
         }
+#endif
 
-        int ret = ::connect(sfd, rp->ai_addr, rp->ai_addrlen);
+        int ret = ::connect(sfd, rp->ai_addr, (int)rp->ai_addrlen);
         if (ret == 0) {
             m_sock = sfd;
             break;
         }
-        if (ret == -1 and errno == EINPROGRESS) {
+        if (ret == -1) {
+            update_errno();
+        }
+        if (ret == -1 and connect_in_progress()) {
             m_sock = sfd;
             struct pollfd fds[1];
             fds[0].fd = m_sock;
@@ -621,7 +778,7 @@ void TCPSocket::connect(const std::string& hostname, int port, int timeout_ms)
 
             if (retval == -1) {
                 std::string errstr(strerror(errno));
-                ::close(m_sock);
+                close_socket(m_sock);
                 freeaddrinfo(result);
                 throw runtime_error("TCP: connect error on poll: " + errstr);
             }
@@ -629,9 +786,9 @@ void TCPSocket::connect(const std::string& hostname, int port, int timeout_ms)
                 int so_error = 0;
                 socklen_t len = sizeof(so_error);
 
-                if (getsockopt(m_sock, SOL_SOCKET, SO_ERROR, &so_error, &len) == -1) {
+                if (getsockopt(m_sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_error), &len) == -1) {
                     std::string errstr(strerror(errno));
-                    ::close(m_sock);
+                    close_socket(m_sock);
                     freeaddrinfo(result);
                     throw runtime_error("TCP: getsockopt error connect: " + errstr);
                 }
@@ -641,20 +798,20 @@ void TCPSocket::connect(const std::string& hostname, int port, int timeout_ms)
                 }
             }
             else {
-                ::close(m_sock);
+                close_socket(m_sock);
                 freeaddrinfo(result);
                 throw runtime_error("Timeout on connect");
             }
             break;
         }
 
-        ::close(sfd);
+        close_socket(sfd);
     }
 
     if (m_sock != INVALID_SOCKET) {
 #if defined(HAVE_SO_NOSIGPIPE)
         int val = 1;
-        if (setsockopt(m_sock, SOL_SOCKET, SO_NOSIGPIPE, &val, sizeof(val))
+        if (setsockopt(m_sock, SOL_SOCKET, SO_NOSIGPIPE, reinterpret_cast<const char*>(&val), sizeof(val))
                 == SOCKET_ERROR) {
             throw runtime_error("Can't set SO_NOSIGPIPE");
         }
@@ -662,7 +819,11 @@ void TCPSocket::connect(const std::string& hostname, int port, int timeout_ms)
     }
 
     // Don't keep the socket blocking
+#if defined(_WIN32)
+    if (m_sock != INVALID_SOCKET and set_nonblocking(m_sock, false) == -1) {
+#else
     if (fcntl(m_sock, F_SETFL, flags) == -1) {
+#endif
         std::string errstr(strerror(errno));
         throw std::runtime_error("TCP: Could not set O_NONBLOCK: " + errstr);
     }
@@ -703,41 +864,53 @@ void TCPSocket::connect(const std::string& hostname, int port, bool nonblock)
        and) try the next address. */
 
     for (rp = result; rp != nullptr; rp = rp->ai_next) {
-        int sfd = ::socket(rp->ai_family, rp->ai_socktype,
+        SOCKET sfd = ::socket(rp->ai_family, rp->ai_socktype,
                 rp->ai_protocol);
-        if (sfd == -1)
+        if (sfd == INVALID_SOCKET)
             continue;
 
         if (nonblock) {
+#if defined(_WIN32)
+            if (set_nonblocking(sfd, true) == -1) {
+                std::string errstr(strerror(errno));
+                freeaddrinfo(result);
+                close_socket(sfd);
+                throw std::runtime_error("TCP: Could not set non-blocking mode: " + errstr);
+            }
+#else
             int flags = fcntl(sfd, F_GETFL);
             if (flags == -1) {
                 std::string errstr(strerror(errno));
                 freeaddrinfo(result);
-                ::close(sfd);
+                close_socket(sfd);
                 throw std::runtime_error("TCP: Could not get socket flags: " + errstr);
             }
 
             if (fcntl(sfd, F_SETFL, flags | O_NONBLOCK) == -1) {
                 std::string errstr(strerror(errno));
                 freeaddrinfo(result);
-                ::close(sfd);
+                close_socket(sfd);
                 throw std::runtime_error("TCP: Could not set O_NONBLOCK: " + errstr);
             }
+#endif
         }
 
-        int ret = ::connect(sfd, rp->ai_addr, rp->ai_addrlen);
-        if (ret != -1 or (ret == -1 and errno == EINPROGRESS)) {
+        int ret = ::connect(sfd, rp->ai_addr, (int)rp->ai_addrlen);
+        if (ret == -1) {
+            update_errno();
+        }
+        if (ret != -1 or (ret == -1 and connect_in_progress())) {
             m_sock = sfd;
             break;
         }
 
-        ::close(sfd);
+        close_socket(sfd);
     }
 
     if (m_sock != INVALID_SOCKET) {
 #if defined(HAVE_SO_NOSIGPIPE)
         int val = 1;
-        if (setsockopt(m_sock, SOL_SOCKET, SO_NOSIGPIPE, &val, sizeof(val))
+        if (setsockopt(m_sock, SOL_SOCKET, SO_NOSIGPIPE, reinterpret_cast<const char*>(&val), sizeof(val))
                 == SOCKET_ERROR) {
             throw std::runtime_error("Can't set SO_NOSIGPIPE");
         }
@@ -757,26 +930,30 @@ void TCPSocket::enable_keepalive(int time, int intvl, int probes)
         throw std::logic_error("You may not call enable_keepalive on invalid socket");
     }
     int optval = 1;
-    auto optlen = sizeof(optval);
-    if (setsockopt(m_sock, SOL_SOCKET, SO_KEEPALIVE, &optval, optlen) < 0) {
+    auto optlen = (int)sizeof(optval);
+    if (setsockopt(m_sock, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&optval), optlen) < 0) {
+        update_errno();
         std::string errstr(strerror(errno));
         throw std::runtime_error("TCP: Could not set SO_KEEPALIVE: " + errstr);
     }
 
     optval = time;
-    if (setsockopt(m_sock, SOL_TCP, TCP_KEEPIDLE, &optval, optlen) < 0) {
+    if (setsockopt(m_sock, SOL_TCP, TCP_KEEPIDLE, reinterpret_cast<const char*>(&optval), optlen) < 0) {
+        update_errno();
         std::string errstr(strerror(errno));
         throw std::runtime_error("TCP: Could not set TCP_KEEPIDLE: " + errstr);
     }
 
     optval = intvl;
-    if (setsockopt(m_sock, SOL_TCP, TCP_KEEPINTVL, &optval, optlen) < 0) {
+    if (setsockopt(m_sock, SOL_TCP, TCP_KEEPINTVL, reinterpret_cast<const char*>(&optval), optlen) < 0) {
+        update_errno();
         std::string errstr(strerror(errno));
         throw std::runtime_error("TCP: Could not set TCP_KEEPINTVL: " + errstr);
     }
 
     optval = probes;
-    if (setsockopt(m_sock, SOL_TCP, TCP_KEEPCNT, &optval, optlen) < 0) {
+    if (setsockopt(m_sock, SOL_TCP, TCP_KEEPCNT, reinterpret_cast<const char*>(&optval), optlen) < 0) {
+        update_errno();
         std::string errstr(strerror(errno));
         throw std::runtime_error("TCP: Could not set TCP_KEEPCNT: " + errstr);
     }
@@ -812,22 +989,22 @@ void TCPSocket::listen(int port, const string& name)
        If socket(2) (or bind(2)) fails, we (close the socket
        and) try the next address. */
     for (rp = result; rp != nullptr; rp = rp->ai_next) {
-        int sfd = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (sfd == -1) {
+        SOCKET sfd = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sfd == INVALID_SOCKET) {
             continue;
         }
 
         int reuse_setting = 1;
-        if (setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, &reuse_setting, sizeof(reuse_setting)) == -1) {
+        if (setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse_setting), sizeof(reuse_setting)) == -1) {
             throw runtime_error("Can't reuse address");
         }
 
-        if (::bind(sfd, rp->ai_addr, rp->ai_addrlen) == 0) {
+        if (::bind(sfd, rp->ai_addr, (int)rp->ai_addrlen) == 0) {
             m_sock = sfd;
             break;
         }
 
-        ::close(sfd);
+        close_socket(sfd);
     }
 
     freeaddrinfo(result);
@@ -836,13 +1013,14 @@ void TCPSocket::listen(int port, const string& name)
 #if defined(HAVE_SO_NOSIGPIPE)
         int val = 1;
         if (setsockopt(m_sock, SOL_SOCKET, SO_NOSIGPIPE,
-                    &val, sizeof(val)) < 0) {
+                    reinterpret_cast<const char*>(&val), sizeof(val)) < 0) {
             throw std::runtime_error("Can't set SO_NOSIGPIPE");
         }
 #endif
 
         int ret = ::listen(m_sock, 0);
         if (ret == -1) {
+            update_errno();
             throw std::runtime_error(string("Could not listen: ") + strerror(errno));
         }
     }
@@ -854,8 +1032,12 @@ void TCPSocket::listen(int port, const string& name)
 
 void TCPSocket::close()
 {
-    ::close(m_sock);
-    m_sock = -1;
+    // Windows port: closing an invalid socket is harmless on Linux, but
+    // closesocket(INVALID_SOCKET) sets an error on Windows
+    if (m_sock != INVALID_SOCKET) {
+        close_socket(m_sock);
+    }
+    m_sock = INVALID_SOCKET;
 }
 
 TCPSocket TCPSocket::accept(int timeout_ms)
@@ -863,7 +1045,7 @@ TCPSocket TCPSocket::accept(int timeout_ms)
     if (timeout_ms == 0) {
         InetAddress remote_addr;
         socklen_t client_len = sizeof(remote_addr.addr);
-        int sockfd = ::accept(m_sock, remote_addr.as_sockaddr(), &client_len);
+        SOCKET sockfd = ::accept(m_sock, remote_addr.as_sockaddr(), &client_len);
         TCPSocket s(sockfd, remote_addr);
         return s;
     }
@@ -881,12 +1063,12 @@ TCPSocket TCPSocket::accept(int timeout_ms)
         else if (retval > 0) {
             InetAddress remote_addr;
             socklen_t client_len = sizeof(remote_addr.addr);
-            int sockfd = ::accept(m_sock, remote_addr.as_sockaddr(), &client_len);
+            SOCKET sockfd = ::accept(m_sock, remote_addr.as_sockaddr(), &client_len);
             TCPSocket s(sockfd, remote_addr);
             return s;
         }
         else {
-            TCPSocket s(-1);
+            TCPSocket s(INVALID_SOCKET);
             return s;
         }
     }
@@ -905,7 +1087,7 @@ ssize_t TCPSocket::sendall(const void *buffer, size_t buflen)
 #else
         const int flags = 0;
 #endif
-        ssize_t sent = ::send(m_sock, buf, buflen, flags);
+        ssize_t sent = ::send(m_sock, reinterpret_cast<const char*>(buf), (int)buflen, flags);
         if (sent < 0) {
             return -1;
         }
@@ -943,9 +1125,10 @@ ssize_t TCPSocket::send(const void* data, size_t size, int timeout_ms)
 #else
     const int flags = 0;
 #endif
-    const ssize_t ret = ::send(m_sock, (const char*)data, size, flags);
+    const ssize_t ret = ::send(m_sock, (const char*)data, (int)size, flags);
 
     if (ret == SOCKET_ERROR) {
+            update_errno();
             throw std::runtime_error(string("TCP Socket send error: ") + strerror(errno));
     }
     return ret;
@@ -953,8 +1136,9 @@ ssize_t TCPSocket::send(const void* data, size_t size, int timeout_ms)
 
 ssize_t TCPSocket::recv(void *buffer, size_t length, int flags)
 {
-    ssize_t ret = ::recv(m_sock, buffer, length, flags);
+    ssize_t ret = ::recv(m_sock, reinterpret_cast<char*>(buffer), (int)length, flags);
     if (ret == -1) {
+        update_errno();
         if (errno == EINTR) {
             throw Interrupted();
         }
@@ -982,8 +1166,14 @@ ssize_t TCPSocket::recv(void *buffer, size_t length, int flags, int timeout_ms)
         throw std::runtime_error("TCP receive with poll() error: " + errstr);
     }
     else if (retval > 0 and (fds[0].revents & POLLIN)) {
-        ssize_t ret = ::recv(m_sock, buffer, length, flags);
+#if defined(_WIN32)
+        // Windows port: MSG_WAITALL fails with WSAEOPNOTSUPP on non-blocking
+        // sockets. On Linux it has no effect on them either (partial reads).
+        flags &= ~MSG_WAITALL;
+#endif
+        ssize_t ret = ::recv(m_sock, reinterpret_cast<char*>(buffer), (int)length, flags);
         if (ret == -1) {
+            update_errno();
             if (errno == ECONNREFUSED) {
                 return 0;
             }
@@ -997,12 +1187,12 @@ ssize_t TCPSocket::recv(void *buffer, size_t length, int flags, int timeout_ms)
     }
 }
 
-TCPSocket::TCPSocket(int sockfd) :
+TCPSocket::TCPSocket(SOCKET sockfd) :
     m_sock(sockfd),
     m_remote_address()
 { }
 
-TCPSocket::TCPSocket(int sockfd, InetAddress remote_address) :
+TCPSocket::TCPSocket(SOCKET sockfd, InetAddress remote_address) :
     m_sock(sockfd),
     m_remote_address(remote_address)
 { }

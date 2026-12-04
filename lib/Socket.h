@@ -6,6 +6,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://www.opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
    */
 /*
    This program is free software: you can redistribute it and/or modify
@@ -44,10 +48,16 @@
 #include <unistd.h>
 #include <netdb.h>
 #include <arpa/inet.h>
-#include <pthread.h>
+#ifndef _WIN32  // Windows port: no pthreads with MSVC
+#  include <pthread.h>
+#endif
+#if defined(_WIN32)
+// Windows port: SOCKET, INVALID_SOCKET and SOCKET_ERROR come from winsock2.h
+#else
 #define SOCKET           int
 #define INVALID_SOCKET   -1
 #define SOCKET_ERROR     -1
+#endif
 
 
 namespace Socket {
@@ -220,9 +230,10 @@ class TCPSocket {
         InetAddress get_remote_address() const { return m_remote_address; }
 
     private:
-        explicit TCPSocket(int sockfd);
-        explicit TCPSocket(int sockfd, InetAddress remote_address);
-        SOCKET m_sock = -1;
+        // Windows port: use SOCKET instead of int (SOCKET is 64-bit on Win64)
+        explicit TCPSocket(SOCKET sockfd);
+        explicit TCPSocket(SOCKET sockfd, InetAddress remote_address);
+        SOCKET m_sock = INVALID_SOCKET;
 
         InetAddress m_remote_address;
 

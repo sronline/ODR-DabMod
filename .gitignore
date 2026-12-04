@@ -28,3 +28,10 @@ __pycache__/
 python/gui/logs/access.log
 python/gui/logs/error.log
 python/gui/static/dpd/*png
+
+# Windows/CMake build output
+out/
+vcpkg_installed/
+.vs/
+CMakeUserPresets.json
+!win32/config.h

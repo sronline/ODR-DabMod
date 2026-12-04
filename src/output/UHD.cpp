@@ -6,6 +6,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -29,7 +33,7 @@
 #ifdef HAVE_OUTPUT_UHD
 
 //#define MDEBUG(fmt, args...) fprintf(LOG, fmt , ## args)
-#define MDEBUG(fmt, args...)
+#define MDEBUG(...)  // Windows port: ISO C variadic macro
 
 #include "Log.h"
 

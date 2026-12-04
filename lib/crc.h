@@ -1,6 +1,10 @@
 /*
    Copyright (C) 2003, 2004, 2005, 2006, 2007, 2008, 2009 Her Majesty the
    Queen in Right of Canada (Communications Research Center Canada)
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
    */
 /*
    This file is part of ODR-DabMux.
@@ -26,14 +30,8 @@
 #   include "config.h"
 #endif
 
-#ifndef _WIN32
-  #include <stdint.h>
-#else
-  #include <winsock2.h>	// For types...
-  typedef BYTE uint8_t;
-  typedef WORD uint16_t;
-  typedef DWORD32 uint32_t;
-#endif
+/* Windows port: stdint.h exists with MSVC, no need for winsock2.h types */
+#include <stdint.h>
 
 
 #ifdef __cplusplus

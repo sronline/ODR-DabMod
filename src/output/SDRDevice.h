@@ -9,6 +9,10 @@
 
 DESCRIPTION:
    Common interface for all SDR outputs
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
 */
 
 /*
@@ -44,6 +48,10 @@ DESCRIPTION:
 
 namespace Output {
 
+// Windows port: winbase.h defines IGNORE as a macro
+#if defined(_WIN32) && defined(IGNORE)
+#  undef IGNORE
+#endif
 enum refclk_lock_loss_behaviour_t { CRASH, IGNORE };
 
 using complexf = std::complex<float>;

@@ -6,6 +6,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -25,6 +29,10 @@
  */
 
 #include "OutputFile.h"
+#if defined(_WIN32)
+#  include <io.h>
+#  include <fcntl.h>
+#endif
 #include "PcDebug.h"
 #include "Log.h"
 
@@ -44,7 +52,21 @@ OutputFile::OutputFile(const std::string& filename, bool show_metadata) :
     PDEBUG("OutputFile::OutputFile(filename: %s) @ %p\n",
             filename.c_str(), this);
 
+#if defined(_WIN32)
+    // Windows port: there is no /dev/stdout, and the I/Q output is binary
+    // data that must not go through CR/LF translation.
+    FILE* fd = nullptr;
+    if (filename == "/dev/stdout" or filename == "-") {
+        _setmode(_fileno(stdout), _O_BINARY);
+        // duplicate the descriptor, the FILEDeleter will fclose() it
+        fd = _fdopen(_dup(_fileno(stdout)), "wb");
+    }
+    else {
+        fd = fopen(filename.c_str(), "wb");
+    }
+#else
     FILE* fd = fopen(filename.c_str(), "w");
+#endif
     if (fd == nullptr) {
         perror(filename.c_str());
         throw std::runtime_error(

@@ -7,6 +7,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -323,6 +327,9 @@ static void parse_configfile(
             sdr_device_config.refclk_lock_loss_behaviour = Output::CRASH;
         }
         else if (behave == "ignore") {
+#if defined(_WIN32) && defined(IGNORE)
+#  undef IGNORE  // Windows port: winbase.h defines IGNORE as a macro
+#endif
             sdr_device_config.refclk_lock_loss_behaviour = Output::IGNORE;
         }
         else {

@@ -2,6 +2,10 @@
    Copyright (C) 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010 Her
    Majesty the Queen in Right of Canada (Communications Research Center
    Canada)
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -33,9 +37,9 @@
 
 #ifndef PDEBUG
 #  ifdef TRACE
-#    define PDEBUG(fmt, args...) fprintf (LOG, fmt , ## args)
+#    define PDEBUG(...) fprintf (LOG, __VA_ARGS__)  /* Windows port: ISO C variadic macro */
 #  else
-#    define PDEBUG(fmt, args...)
+#    define PDEBUG(...)
 #  endif
 #endif
 

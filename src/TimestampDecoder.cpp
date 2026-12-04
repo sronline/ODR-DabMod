@@ -6,6 +6,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -34,7 +38,7 @@
 #include "Eti.h"
 
 //#define MDEBUG(fmt, args...) fprintf (LOG, "*****" fmt , ## args)
-#define MDEBUG(fmt, args...) PDEBUG(fmt, ## args)
+#define MDEBUG(...) PDEBUG(__VA_ARGS__)  // Windows port: ISO C variadic macro
 
 double frame_timestamp::offset_to_system_time() const
 {

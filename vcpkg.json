@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "odr-dabmod",
+  "version-string": "3.2.1",
+  "description": "ODR-DabMod DAB modulator - Windows build dependencies",
+  "builtin-baseline": "fc480a994707ac103861b3628c9fcd26b1cf8c81",
+  "dependencies": [
+    "fftw3",
+    "zeromq"
+  ],
+  "features": {
+    "soapysdr": {
+      "description": "SoapySDR output",
+      "dependencies": [
+        "soapysdr"
+      ]
+    }
+  }
+}

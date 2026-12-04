@@ -6,6 +6,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -82,9 +86,11 @@ Resampler::Resampler(size_t inputRate, size_t outputRate, size_t resolution) :
         myFactor = 1.0f / myFftSizeOut * outputRate / inputRate;
     }
 
-    const int ret = posix_memalign((void**)(&myWindow), 16, myFftSizeIn * sizeof(float));
-    if (ret != 0) {
-        throw std::runtime_error("memory allocation failed: " + std::to_string(ret));
+    // Windows port: allocate with fftwf_malloc, because the destructor
+    // releases myWindow with fftwf_free (posix_memalign does not exist on Windows)
+    myWindow = (float*)fftwf_malloc(myFftSizeIn * sizeof(float));
+    if (myWindow == nullptr) {
+        throw std::runtime_error("memory allocation failed");
     }
     for (size_t i = 0; i < myFftSizeIn; ++i) {
         myWindow[i] = (float)(0.5 * (1.0 - cos(2.0 * M_PI * i / (myFftSizeIn - 1))));

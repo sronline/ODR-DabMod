@@ -7,6 +7,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -27,6 +31,7 @@
 
 #include "Buffer.h"
 #include "PcDebug.h"
+#include "AlignedAlloc.h"
 
 #include <unistd.h>
 #include <string>
@@ -75,7 +80,7 @@ Buffer::~Buffer()
 {
     PDEBUG("Buffer::~Buffer() len=%zu, data=%p\n", m_len, m_data);
     if (m_data) {
-        free(m_data);
+        aligned_free_compat(m_data);  // Windows port: matched aligned free
     }
 }
 
@@ -100,7 +105,7 @@ Buffer& Buffer::operator=(Buffer&& other)
         m_len = other.m_len;
         m_capacity = other.m_capacity;
         if (m_data != nullptr) {
-            free(m_data);
+            aligned_free_compat(m_data);  // Windows port: matched aligned free
         }
         m_data = other.m_data;
 
@@ -131,7 +136,7 @@ void Buffer::setLength(size_t len)
         void *tmp = m_data;
 
         /* Align to 32-byte boundary for AVX. */
-        const int ret = posix_memalign(&m_data, 32, len);
+        const int ret = aligned_alloc_compat(&m_data, 32, len);  // Windows port: portable aligned alloc
         if (ret != 0) {
             throw std::runtime_error("memory allocation failed: " +
                     std::to_string(ret));
@@ -139,7 +144,7 @@ void Buffer::setLength(size_t len)
 
         if (tmp != nullptr) {
             memcpy(m_data, tmp, m_len);
-            free(tmp);
+            aligned_free_compat(tmp);
         }
         m_capacity = len;
     }

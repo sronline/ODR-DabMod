@@ -4,6 +4,10 @@
 
    Includes modifications for which no copyright is claimed
    2012, Matthias P. Braendli, matthias.braendli@mpb.li
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -29,18 +33,17 @@
 # include <config.h>
 #endif
 
-#ifdef _WIN32
-#	include <winsock2.h>	// For types...
-typedef WORD uint16_t;
-typedef DWORD32 uint32_t;
+#include <stdint.h>
 
+/* Windows port: MSVC has no __attribute__((packed)); all structs below are
+ * packed with #pragma pack, which MSVC, GCC and Clang understand. */
+#if defined(_MSC_VER)
 #   define PACKED
-#   pragma pack(push, 1)
 #else
-#   include <stdint.h>
-
 #   define PACKED __attribute__ ((packed))
 #endif
+
+#pragma pack(push, 1)
 
 #include <time.h>
 
@@ -96,41 +99,60 @@ struct eti_TIST {
     uint32_t TIST;
 } PACKED;
 
+/* Windows port: the MNSC time structs hold 16 bits each. With uint32_t
+ * bitfields GCC's packed attribute yields 2 bytes, but MSVC always reserves
+ * the full 4-byte storage unit. uint16_t bitfields give 2 bytes with the
+ * same bit layout on both compilers. */
 struct eti_MNSC_TIME_0 {
-    uint32_t type:4;
-    uint32_t identifier:4;
-    uint32_t rfa:8;
+    uint16_t type:4;
+    uint16_t identifier:4;
+    uint16_t rfa:8;
 } PACKED;
 
 struct eti_MNSC_TIME_1 {
-    uint32_t second_unit:4;
-    uint32_t second_tens:3;
-    uint32_t accuracy:1;
+    uint16_t second_unit:4;
+    uint16_t second_tens:3;
+    uint16_t accuracy:1;
     
-    uint32_t minute_unit:4;
-    uint32_t minute_tens:3;
-    uint32_t sync_to_frame:1;
+    uint16_t minute_unit:4;
+    uint16_t minute_tens:3;
+    uint16_t sync_to_frame:1;
 } PACKED;
 
 struct eti_MNSC_TIME_2 {
-    uint32_t hour_unit:4;
-    uint32_t hour_tens:4;
+    uint16_t hour_unit:4;
+    uint16_t hour_tens:4;
     
-    uint32_t day_unit:4;
-    uint32_t day_tens:4;
+    uint16_t day_unit:4;
+    uint16_t day_tens:4;
 } PACKED;
 
 struct eti_MNSC_TIME_3 {
-    uint32_t month_unit:4;
-    uint32_t month_tens:4;
+    uint16_t month_unit:4;
+    uint16_t month_tens:4;
     
-    uint32_t year_unit:4;
-    uint32_t year_tens:4;
+    uint16_t year_unit:4;
+    uint16_t year_tens:4;
 } PACKED;
 
 struct eti_extension_TIME {
     uint32_t TIME_SECONDS;
 } PACKED;
+
+#pragma pack(pop)
+
+/* Windows port: verify on-wire sizes on every compiler */
+static_assert(sizeof(eti_SYNC)           == 4, "eti_SYNC must be 4 bytes");
+static_assert(sizeof(eti_FC)             == 4, "eti_FC must be 4 bytes");
+static_assert(sizeof(eti_STC)            == 4, "eti_STC must be 4 bytes");
+static_assert(sizeof(eti_EOH)            == 4, "eti_EOH must be 4 bytes");
+static_assert(sizeof(eti_EOF)            == 4, "eti_EOF must be 4 bytes");
+static_assert(sizeof(eti_TIST)           == 4, "eti_TIST must be 4 bytes");
+static_assert(sizeof(eti_MNSC_TIME_0)    == 2, "eti_MNSC_TIME_0 must be 2 bytes");
+static_assert(sizeof(eti_MNSC_TIME_1)    == 2, "eti_MNSC_TIME_1 must be 2 bytes");
+static_assert(sizeof(eti_MNSC_TIME_2)    == 2, "eti_MNSC_TIME_2 must be 2 bytes");
+static_assert(sizeof(eti_MNSC_TIME_3)    == 2, "eti_MNSC_TIME_3 must be 2 bytes");
+static_assert(sizeof(eti_extension_TIME) == 4, "eti_extension_TIME must be 4 bytes");
 
 
 #endif // ETI_H

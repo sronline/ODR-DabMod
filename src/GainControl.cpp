@@ -7,6 +7,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -29,6 +33,7 @@
 #include "PcDebug.h"
 
 #include <cstdio>
+#include <cfloat>  // Windows port: standard FLT_MAX/FLT_MIN instead of GCC-only builtin macros
 #include <stdexcept>
 #include <algorithm>
 #include <string>
@@ -209,8 +214,8 @@ __m128 GainControl::computeGainMax(const __m128* in, size_t sizeIn)
     ////////////////////////////////////////////////////////////////////////
     // Computing max, min and average
     ////////////////////////////////////////////////////////////////////////
-    min128.m = _mm_set1_ps(__FLT_MAX__);
-    max128.m = _mm_set1_ps(__FLT_MIN__);
+    min128.m = _mm_set1_ps(FLT_MAX);
+    max128.m = _mm_set1_ps(FLT_MIN);
 
     for (size_t sample = 0; sample < sizeIn; ++sample) {
         min128.m = _mm_min_ps(in[sample], min128.m);
@@ -356,8 +361,8 @@ float GainControl::computeGainMax(const complexf* in, size_t sizeIn)
     ////////////////////////////////////////////////////////////////////////
     // Computing max, min and average
     ////////////////////////////////////////////////////////////////////////
-    min = __FLT_MAX__;
-    max = __FLT_MIN__;
+    min = FLT_MAX;
+    max = FLT_MIN;
 
     for (size_t sample = 0; sample < sizeIn; ++sample) {
         if (in[sample].real() < min) {

@@ -10,6 +10,10 @@
 
    Supported file formats: RAW, FRAMED, STREAMED
    Supports re-sync to RAW ETI file
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -38,6 +42,10 @@
 #include <errno.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#  include <io.h>
+#  include <fcntl.h>
+#endif
 #include "InputReader.h"
 #include "PcDebug.h"
 
@@ -45,7 +53,21 @@ int InputFileReader::Open(std::string filename, bool loop)
 {
     filename_ = filename;
     loop_ = loop;
+#if defined(_WIN32)
+    // Windows port: there is no /dev/stdin, and files must be opened in
+    // binary mode, otherwise CR/LF translation corrupts the ETI data.
+    FILE* fd = nullptr;
+    if (filename_ == "/dev/stdin" or filename_ == "-") {
+        _setmode(_fileno(stdin), _O_BINARY);
+        // duplicate the descriptor, the FILEDeleter will fclose() it
+        fd = _fdopen(_dup(_fileno(stdin)), "rb");
+    }
+    else {
+        fd = fopen(filename_.c_str(), "rb");
+    }
+#else
     FILE* fd = fopen(filename_.c_str(), "r");
+#endif
     if (fd == nullptr) {
         etiLog.level(error) << "Unable to open input file!";
         perror(filename_.c_str());
@@ -89,7 +111,8 @@ int InputFileReader::IdentifyType()
         else {
             nbframes_ = ~0;
         }
-        if (fseek(inputfile_.get(), -sizeof(sync), SEEK_CUR) != 0) {
+        // Windows port: cast before negating, no unary minus on size_t (MSVC C4146)
+        if (fseek(inputfile_.get(), -(long)sizeof(sync), SEEK_CUR) != 0) {
             // if the seek fails, consume the rest of the frame
             if (fread(discard_buffer, 6144 - sizeof(sync), 1, inputfile_.get())
                     != 1) {
@@ -172,7 +195,8 @@ int InputFileReader::IdentifyType()
             else {
                 nbframes_ = ~0;
             }
-            if (fseek(inputfile_.get(), -sizeof(sync), SEEK_CUR) != 0) {
+            // Windows port: cast before negating, no unary minus on size_t (MSVC C4146)
+            if (fseek(inputfile_.get(), -(long)sizeof(sync), SEEK_CUR) != 0) {
                 if (fread(discard_buffer, 6144 - sizeof(sync), 1, inputfile_.get())
                         != 1) {
                     etiLog.level(error) << "Unable to read from input file!";

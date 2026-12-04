@@ -7,6 +7,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -385,6 +389,15 @@ int launch_modulator(int argc, char* argv[])
 {
     int ret = 0;
 
+#if defined(_WIN32)
+    // Windows port: no sigaction(); Ctrl+C is delivered as SIGINT and
+    // Ctrl+Break as SIGBREAK.
+    if (signal(SIGINT, &signalHandler) == SIG_ERR or
+        signal(SIGBREAK, &signalHandler) == SIG_ERR) {
+        const string errstr = strerror(errno);
+        throw runtime_error("Could not set signal handler: " + errstr);
+    }
+#else
     struct sigaction sa;
     memset(&sa, 0, sizeof(struct sigaction));
     sa.sa_handler = &signalHandler;
@@ -393,6 +406,7 @@ int launch_modulator(int argc, char* argv[])
         const string errstr = strerror(errno);
         throw runtime_error("Could not set signal handler: " + errstr);
     }
+#endif
 
     printStartupInfo();
 
@@ -781,8 +795,15 @@ static run_modulator_state_t run_modulator(const mod_settings_t& mod_settings, M
 int main(int argc, char* argv[])
 {
     // Set timezone to UTC
+#if defined(_WIN32)
+    // Windows port: an empty TZ removes the variable on Windows (local time
+    // would be used), so set UTC explicitly in the MSVC TZ format.
+    _putenv_s("TZ", "UTC0");
+    _tzset();
+#else
     setenv("TZ", "", 1);
     tzset();
+#endif
 
     // Version handling is done very early to ensure nothing else but the version gets printed out
     if (argc == 2 and strcmp(argv[1], "--version") == 0) {

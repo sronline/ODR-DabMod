@@ -7,6 +7,10 @@
 
     http://opendigitalradio.org
 
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -43,11 +47,14 @@ DifferentialModulator::DifferentialModulator(size_t carriers, bool fixedPoint, b
     m_fixedPoint(fixedPoint),
     m_withNeon(withNeon)
 {
-    PDEBUG("DifferentialModulator::DifferentialModulator(%zu, %d)"
+    // Windows port: no #if inside macro arguments (not portable, MSVC rejects it)
 #if defined(__ARM_NEON)
-            " With NEON"
+    PDEBUG("DifferentialModulator::DifferentialModulator(%zu, %d) With NEON\n",
+            carriers, fixedPoint);
+#else
+    PDEBUG("DifferentialModulator::DifferentialModulator(%zu, %d)\n",
+            carriers, fixedPoint);
 #endif
-            "\n", carriers, fixedPoint);
 
 #if !defined(__ARM_NEON)
     if (withNeon) {

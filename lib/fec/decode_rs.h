@@ -24,6 +24,10 @@
  * The memset(), memmove(), and memcpy() functions are used. The appropriate header
  * file declaring these functions (usually <string.h>) must be included by the calling
  * program.
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 
 
@@ -72,10 +76,21 @@
   int deg_lambda, el, deg_omega;
   int i, j, r,k;
   data_t u,q,tmp,num1,num2,den,discr_r;
+#if defined(_WIN32)
+  /* Windows port: MSVC does not support variable-length arrays.
+   * NROOTS is at most 2^8-1 for the 8-bit symbol (char) decoder. */
+#define RS_MAX_NROOTS 256
+  data_t lambda[RS_MAX_NROOTS+1], s[RS_MAX_NROOTS];	/* Err+Eras Locator poly
+					 * and syndrome poly */
+  data_t b[RS_MAX_NROOTS+1], t[RS_MAX_NROOTS+1], omega[RS_MAX_NROOTS+1];
+  data_t root[RS_MAX_NROOTS], reg[RS_MAX_NROOTS+1], loc[RS_MAX_NROOTS];
+#undef RS_MAX_NROOTS
+#else
   data_t lambda[NROOTS+1], s[NROOTS];	/* Err+Eras Locator poly
 					 * and syndrome poly */
   data_t b[NROOTS+1], t[NROOTS+1], omega[NROOTS+1];
   data_t root[NROOTS], reg[NROOTS+1], loc[NROOTS];
+#endif
   int syn_error, count;
 
   /* form the syndromes; i.e., evaluate data(x) at roots of g(x) */

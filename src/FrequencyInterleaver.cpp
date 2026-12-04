@@ -1,6 +1,10 @@
 /*
    Copyright (C) 2005, 2006, 2007, 2008, 2009, 2010, 2011 Her Majesty
    the Queen in Right of Canada (Communications Research Center Canada)
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -20,6 +24,7 @@
  */
 
 #include "FrequencyInterleaver.h"
+#include "AlignedAlloc.h"
 #include "PcDebug.h"
 
 #include <stdexcept>
@@ -65,7 +70,7 @@ FrequencyInterleaver::FrequencyInterleaver(size_t mode, bool fixedPoint) :
         throw std::runtime_error("FrequencyInterleaver: invalid dab mode");
     }
 
-    const int ret = posix_memalign((void**)(&m_indices), 16, m_carriers * sizeof(size_t));
+    const int ret = aligned_alloc_compat((void**)(&m_indices), 16, m_carriers * sizeof(size_t));  // Windows port: portable aligned alloc
     if (ret != 0) {
         throw std::runtime_error("memory allocation failed: " + std::to_string(ret));
     }
@@ -97,7 +102,7 @@ FrequencyInterleaver::~FrequencyInterleaver()
 {
     PDEBUG("FrequencyInterleaver::~FrequencyInterleaver() @ %p\n", this);
 
-    free(m_indices);
+    aligned_free_compat(m_indices);
 }
 
 template<typename T>

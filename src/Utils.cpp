@@ -7,6 +7,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -31,7 +35,11 @@
 #include <cstring>
 #include <sstream>
 #include <iomanip>
-#include <pthread.h>
+#ifndef _WIN32  // Windows port: no pthreads with MSVC
+#  include <pthread.h>
+#else
+#  include <windows.h>  // SetThreadPriority, SetThreadDescription
+#endif
 #if defined(HAVE_PRCTL)
 #  include <sys/prctl.h>
 #endif
@@ -240,6 +248,39 @@ void printModSettings(const mod_settings_t& mod_settings)
     fprintf(stderr, "%s", ss.str().c_str());
 }
 
+#if defined(_WIN32)
+// Windows port: thread priority and thread names via the Win32 API.
+// Note: Created with AI assistance (Claude) - review before production use.
+int set_realtime_prio(int prio)
+{
+    // There is no SCHED_RR on Windows. Map prio 0 to "highest" and
+    // anything above to "time critical" within the process priority class.
+    const int win_prio = (prio > 0) ? THREAD_PRIORITY_TIME_CRITICAL
+                                    : THREAD_PRIORITY_HIGHEST;
+    return SetThreadPriority(GetCurrentThread(), win_prio) ? 0 : -1;
+}
+
+void set_thread_name(const char *name)
+{
+    // SetThreadDescription exists since Windows 10 1607; look it up at
+    // runtime so that the program still starts on older systems.
+    using SetThreadDescription_t = HRESULT (WINAPI *)(HANDLE, PCWSTR);
+    static const auto set_description = reinterpret_cast<SetThreadDescription_t>(
+            reinterpret_cast<void*>(GetProcAddress(
+                    GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
+    if (set_description == nullptr) {
+        return;
+    }
+
+    // The thread name is given as UTF-8, the API expects a wide string
+    const int len = MultiByteToWideChar(CP_UTF8, 0, name, -1, nullptr, 0);
+    if (len > 0) {
+        std::wstring wname(len, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, wname.data(), len);
+        set_description(GetCurrentThread(), wname.c_str());
+    }
+}
+#else
 int set_realtime_prio(int prio)
 {
     // Set thread priority to realtime
@@ -256,6 +297,7 @@ void set_thread_name(const char *name)
     prctl(PR_SET_NAME,name,0,0,0);
 #endif
 }
+#endif
 
 double parse_channel(const std::string& chan)
 {

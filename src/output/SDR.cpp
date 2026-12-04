@@ -6,6 +6,10 @@
    Matthias P. Braendli, matthias.braendli@mpb.li
 
     http://opendigitalradio.org
+
+   Windows/MSVC port modifications, 2026 (see doc/windows-build.md).
+   Note: Modifications created with AI assistance (Claude) - review
+   before production use.
  */
 /*
    This file is part of ODR-DabMod.
@@ -43,7 +47,9 @@
 #include <time.h>
 #include <errno.h>
 #include <unistd.h>
-#include <pthread.h>
+#ifndef _WIN32  // Windows port: no pthreads with MSVC
+#  include <pthread.h>
+#endif
 
 using namespace std;
 
